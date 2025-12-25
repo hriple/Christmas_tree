@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>五彩斑斓 · 音乐圣诞</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #000500;
+        font-family: 'STHeiti', sans-serif;
+      }
+      #canvas-container {
+        width: 100vw;
+        height: 100vh;
+      }
+      #video-container {
+        position: absolute;
+        bottom: 20px;
+        right: 20px;
+        width: 160px;
+        height: 120px;
+        border: 1px solid rgba(255, 215, 0, 0.3);
+        border-radius: 12px;
+        overflow: hidden;
+        transform: scaleX(-1);
+        opacity: 0.8;
+      }
+      #input-video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      #ui {
+        position: absolute;
+        top: 40px;
+        left: 40px;
+        color: #ffd700;
+        z-index: 10;
+        pointer-events: none;
+      }
+      .btn {
+        background: linear-gradient(135deg, #8b0000, #b30000);
+        color: #fff;
+        border: 1px solid #ffd700;
+        padding: 12px 28px;
+        cursor: pointer;
+        border-radius: 30px;
+        pointer-events: auto;
+        transition: 0.3s;
+        font-weight: bold;
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+      }
+      .btn:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 0 25px rgba(255, 215, 0, 0.6);
+      }
+      #status {
+        margin-top: 15px;
+        font-size: 13px;
+        color: rgba(255, 215, 0, 0.7);
+        letter-spacing: 2px;
+      }
+      /* 音乐提示 */
+      #music-note {
+        position: fixed;
+        bottom: 20px;
+        left: 20px;
+        color: #ffd700;
+        font-size: 12px;
+        opacity: 0.5;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ui">
+      <h1
+        style="
+          margin: 0;
+          font-weight: 300;
+          font-size: 28px;
+          letter-spacing: 3px;
+          text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+        "
+      >
+        COLORFUL CHRISTMAS
+      </h1>
+      <div id="status">正在点亮星光...</div>
+      <div style="margin-top: 25px">
+        <input
+          type="file"
+          id="upload"
+          multiple
+          accept="image/*"
+          style="display: none"
+        />
+        <button class="btn" id="start-btn">+ 挂载照片记忆 & 开启音乐</button>
+      </div>
+    </div>
+
+    <audio id="bg-music" loop>
+      <source
+        src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
+        type="audio/mpeg"
+      />
+      <source
+        src="https://env-00jxhf7f3pbe.normal.cloudstatic.cn/christmas.mp3"
+        type="audio/mpeg"
+      />
+      <source
+        src="https://www.chosic.com/wp-content/uploads/2021/11/Jingle-Bells-3.mp3"
+        type="audio/mpeg"
+      />
+    </audio>
+
+    <div id="music-note">🎵 交互后自动播放氛围音乐</div>
+
+    <div id="video-container">
+      <video id="input-video" autoplay playsinline></video>
+    </div>
+    <div id="canvas-container"></div>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+          "gsap": "https://cdn.skypack.dev/gsap"
+        }
+      }
+    </script>
+
+    <script type="module">
+      import * as THREE from 'three';
+      import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+      import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+      import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+      import gsap from 'gsap';
+
+      let scene, camera, renderer, composer, treeGroup, snowGroup;
+      let elements = [],
+        photoMeshes = [],
+        starParts = [],
+        snowflakes = [],
+        twinklingLights = [];
+      let currentState = 'closed';
+      let handLandmarker;
+
+      const COLORS = {
+        forestGreen: 0x0a240a,
+        starGold: 0xffffaa,
+        snowWhite: 0xffffff,
+      };
+
+      const ORNAMENT_COLORS = [
+        0xffd700, 0xff0000, 0x0088ff, 0x9900ff, 0xff8800, 0x00ffaa,
+      ];
+
+      // --- 音乐控制逻辑 ---
+      const music = document.getElementById('bg-music');
+      const startBtn = document.getElementById('start-btn');
+
+      function playMusic() {
+        if (music.paused) {
+          music.volume = 0;
+          music
+            .play()
+            .then(() => {
+              // 音量平滑渐入
+              gsap.to(music, { volume: 0.5, duration: 3 });
+              document.getElementById('music-note').innerText =
+                '🎵 音乐播放中...';
+            })
+            .catch((e) => console.log('等待交互播放音乐'));
+        }
+      }
+
+      startBtn.onclick = () => {
+        playMusic();
+        document.getElementById('upload').click();
+      };
+
+      // 点击页面任何地方也尝试播放
+      window.addEventListener('mousedown', playMusic, { once: true });
+
+      function init() {
+        scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000500, 0.04);
+
+        camera = new THREE.PerspectiveCamera(
+          45,
+          window.innerWidth / window.innerHeight,
+          0.1,
+          1000
+        );
+        camera.position.set(0, 2, 22);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+        document
+          .getElementById('canvas-container')
+          .appendChild(renderer.domElement);
+
+        const renderPass = new RenderPass(scene, camera);
+        const bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(window.innerWidth, window.innerHeight),
+          0.7,
+          0.5,
+          0.15
+        );
+        composer = new EffectComposer(renderer);
+        composer.addPass(renderPass);
+        composer.addPass(bloomPass);
+
+        treeGroup = new THREE.Group();
+        scene.add(treeGroup);
+        snowGroup = new THREE.Group();
+        scene.add(snowGroup);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.1));
+        const coreLight = new THREE.PointLight(0xffaa55, 30, 25);
+        treeGroup.add(coreLight);
+
+        createTreeArchitecture();
+        createTopStar();
+        createSnowfall();
+        initAI();
+        animate();
+      }
+
+      function createTreeArchitecture() {
+        const particleCount = 700;
+        const layers = 5;
+        const twinkleGeo = new THREE.SphereGeometry(0.06, 8, 8);
+        const twinkleMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          emissive: 0xffffff,
+          emissiveIntensity: 1,
+        });
+
+        for (let i = 0; i < particleCount; i++) {
+          const layerIdx = Math.floor(Math.random() * layers);
+          const sectionHeight = 2.2;
+          const hBase = layerIdx * sectionHeight - 5;
+          const hRel = Math.random() * sectionHeight;
+          const hTotal = hBase + hRel;
+          const layerMaxR = (layers - layerIdx) * 1.2;
+          const r = ((sectionHeight - hRel) / sectionHeight) * layerMaxR;
+          const angle = Math.random() * Math.PI * 2;
+          const rand = Math.random();
+          let mesh;
+
+          if (rand > 0.94) {
+            mesh = new THREE.Mesh(twinkleGeo, twinkleMat.clone());
+            mesh.userData.blinkOffset = Math.random() * Math.PI * 2;
+            twinklingLights.push(mesh);
+          } else if (rand > 0.8) {
+            const color =
+              ORNAMENT_COLORS[
+                Math.floor(Math.random() * ORNAMENT_COLORS.length)
+              ];
+            const geo =
+              Math.random() > 0.5
+                ? new THREE.SphereGeometry(0.12, 12, 12)
+                : new THREE.BoxGeometry(0.14, 0.14, 0.14);
+            mesh = new THREE.Mesh(
+              geo,
+              new THREE.MeshStandardMaterial({
+                color: color,
+                emissive: color,
+                emissiveIntensity: 1.2,
+                metalness: 0.8,
+                roughness: 0.2,
+              })
+            );
+          } else {
+            mesh = new THREE.Mesh(
+              new THREE.SphereGeometry(0.1, 8, 8),
+              new THREE.MeshStandardMaterial({
+                color: COLORS.forestGreen,
+                emissive: 0x001100,
+                emissiveIntensity: 0.2,
+                roughness: 0.8,
+              })
+            );
+          }
+
+          mesh.userData.home = new THREE.Vector3(
+            Math.cos(angle) * r,
+            hTotal,
+            Math.sin(angle) * r
+          );
+          mesh.userData.scatter = new THREE.Vector3(
+            (Math.random() - 0.5) * 35,
+            (Math.random() - 0.5) * 30,
+            (Math.random() - 0.5) * 25
+          );
+          mesh.position.copy(mesh.userData.home);
+          treeGroup.add(mesh);
+          elements.push(mesh);
+        }
+      }
+
+      function createTopStar() {
+        const starMaterial = new THREE.MeshStandardMaterial({
+          color: COLORS.starGold,
+          emissive: COLORS.starGold,
+          emissiveIntensity: 5,
+        });
+        for (let i = 0; i < 3; i++) {
+          const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(0.4, 2.0, 4),
+            starMaterial
+          );
+          cone.rotation.z = (i * Math.PI) / 3;
+          if (i === 1) cone.rotation.x = Math.PI / 2;
+          cone.position.y = 7;
+          treeGroup.add(cone);
+          starParts.push(cone);
+        }
+      }
+
+      function createSnowfall() {
+        const snowMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.7,
+        });
+        const snowGeo = new THREE.SphereGeometry(0.04, 6, 6);
+        for (let i = 0; i < 600; i++) {
+          const snowflake = new THREE.Mesh(snowGeo, snowMat);
+          snowflake.position.set(
+            (Math.random() - 0.5) * 60,
+            Math.random() * 50 - 20,
+            (Math.random() - 0.5) * 50
+          );
+          snowflake.userData.speed = 0.02 + Math.random() * 0.04;
+          snowflake.userData.swing = Math.random() * 0.02;
+          snowGroup.add(snowflake);
+          snowflakes.push(snowflake);
+        }
+      }
+
+      document.getElementById('upload').addEventListener('change', (e) => {
+        const files = e.target.files;
+        const loader = new THREE.TextureLoader();
+        for (let file of files) {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.src = url;
+          img.onload = () => {
+            const aspect = img.width / img.height;
+            loader.load(url, (tex) => {
+              tex.colorSpace = THREE.SRGBColorSpace;
+              tex.anisotropy = 16;
+              const mesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(
+                  2.5 * (aspect > 1 ? 1 : aspect),
+                  2.5 * (aspect > 1 ? 1 / aspect : 1)
+                ),
+                new THREE.MeshBasicMaterial({
+                  map: tex,
+                  side: THREE.DoubleSide,
+                  transparent: true,
+                })
+              );
+              mesh.userData.home = new THREE.Vector3(
+                (Math.random() - 0.5) * 7,
+                (Math.random() - 0.5) * 8,
+                (Math.random() - 0.5) * 7
+              );
+              mesh.userData.scatter = new THREE.Vector3(
+                (Math.random() - 0.5) * 30,
+                (Math.random() - 0.5) * 25,
+                (Math.random() - 0.5) * 25
+              );
+              mesh.position.copy(mesh.userData.home);
+              treeGroup.add(mesh);
+              photoMeshes.push(mesh);
+              elements.push(mesh);
+            });
+          };
+        }
+      });
+
+      function transition(state, focusMesh = null) {
+        if (state === currentState && state !== 'zoomed') return;
+        currentState = state;
+        elements.forEach((mesh) => {
+          let targetPos =
+            state === 'closed' ? mesh.userData.home : mesh.userData.scatter;
+          let scale = 1;
+          if (state === 'zoomed') {
+            if (mesh === focusMesh) {
+              targetPos = new THREE.Vector3(0, 0, 12);
+              scale = 3.5;
+            } else scale = 0.01;
+          }
+          const ease = state === 'scattered' ? 'back.out(1.2)' : 'power4.out';
+          gsap.to(mesh.position, {
+            x: targetPos.x,
+            y: targetPos.y,
+            z: targetPos.z,
+            duration: 1.8,
+            ease: ease,
+          });
+          gsap.to(mesh.scale, { x: scale, y: scale, z: scale, duration: 1.2 });
+        });
+      }
+
+      async function initAI() {
+        const vision = await import(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0'
+        );
+        const filesetResolver = await vision.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm'
+        );
+        handLandmarker = await vision.HandLandmarker.createFromOptions(
+          filesetResolver,
+          {
+            baseOptions: {
+              modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+              delegate: 'GPU',
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+          }
+        );
+        const video = document.getElementById('input-video');
+        navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+          video.srcObject = stream;
+          video.addEventListener('loadeddata', predictWebcam);
+          document.getElementById('status').innerText =
+            '五彩星光已就绪 · 请挥动手势';
+        });
+      }
+
+      async function predictWebcam() {
+        const video = document.getElementById('input-video');
+        const results = handLandmarker.detectForVideo(video, performance.now());
+        if (results.landmarks && results.landmarks.length > 0) {
+          const lm = results.landmarks[0];
+          const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+          if (dist(lm[8], lm[0]) < 0.25) transition('closed');
+          else if (dist(lm[8], lm[4]) < 0.04 && photoMeshes.length > 0)
+            transition('zoomed', photoMeshes[0]);
+          else if (dist(lm[8], lm[0]) > 0.5) transition('scattered');
+          gsap.to(treeGroup.rotation, {
+            y: (lm[9].x - 0.5) * 3,
+            x: (lm[9].y - 0.5) * 1.5,
+            duration: 0.6,
+          });
+        }
+        requestAnimationFrame(predictWebcam);
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const time = Date.now() * 0.001;
+        starParts.forEach((part) => {
+          part.rotation.y += 0.015;
+        });
+        twinklingLights.forEach((light) => {
+          light.material.emissiveIntensity =
+            2.5 + Math.sin(time * 3 + light.userData.blinkOffset) * 2.0;
+        });
+        snowflakes.forEach((s) => {
+          s.position.y -= s.userData.speed;
+          s.position.x +=
+            Math.sin(time + s.position.y * 0.5) * s.userData.swing;
+          s.position.z +=
+            Math.cos(time + s.position.y * 0.5) * s.userData.swing;
+          if (s.position.y < -25) {
+            s.position.y = 30;
+            s.position.x = (Math.random() - 0.5) * 60;
+            s.position.z = (Math.random() - 0.5) * 50;
+          }
+        });
+        if (currentState === 'closed') treeGroup.rotation.y += 0.003;
+        composer.render();
+      }
+
+      init();
+    </script>
+  </body>
+</html>
